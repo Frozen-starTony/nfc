@@ -102,9 +102,7 @@
   const FAKE_DELAY_MS = 2200;
 
   const ROUTES = {
-    // 1-й скан (алиби — выглядит безобидно)
     firstScan: "https://www.google.com",
-    // 2-й и последующие сканы (можно задать разные ссылки под ОС)
     repeat: {
       ios: "https://youtu.be/dQw4w9WgXcQ",
       android: "https://youtu.be/dQw4w9WgXcQ",
@@ -116,12 +114,10 @@
   const statusEl = document.getElementById("status");
   const fillEl = document.getElementById("fill");
 
-  // Вибрация на Android при касании экрана
   document.addEventListener("pointerdown", () => {
     try { navigator.vibrate?.([25, 40, 25]); } catch {}
   }, { once: true });
 
-  // Анимация фейк-экрана
   const setStep = (pct, text) => {
     fillEl.style.width = pct + "%";
     statusEl.textContent = text;
@@ -130,7 +126,6 @@
   setTimeout(() => setStep(75, "Синхронизация данных..."), 1100);
   setTimeout(() => setStep(100, "Перенаправление..."), FAKE_DELAY_MS - 300);
 
-  // Счётчик сканов и ID метки (?id=...)
   const cardId = new URLSearchParams(location.search).get("id") || "default";
   let scanCount = 1;
   let firstSeen = new Date().toLocaleString("ru-RU");
@@ -142,16 +137,62 @@
     else localStorage.setItem("nfc_first", firstSeen);
   } catch {}
 
-  // Выбор цели умного редиректа
-  const osType = /iPhone|iPad|iPod/i.test(ua) ? "ios"
-    : /Android/i.test(ua) ? "android"
-    : "desktop";
+  const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const osType = isIOS ? "ios" : /Android/i.test(ua) ? "android" : "desktop";
   const targetUrl = scanCount === 1
     ? ROUTES.firstScan
     : (ROUTES.repeat[osType] || ROUTES.repeat.desktop);
 
   const esc = s => String(s == null || s === "" ? "n/a" : s)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  const guessIPhoneModel = () => {
+    if (!isIOS) return null;
+    if (/iPad/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) return "iPad";
+    const w = Math.min(screen.width, screen.height);
+    const h = Math.max(screen.width, screen.height);
+    const dpr = Math.round(window.devicePixelRatio || 1);
+    const key = `${w}x${h}@${dpr}`;
+    const map = {
+      "375x667@2": "iPhone SE (2/3) / 6–8",
+      "414x736@3": "iPhone 6–8 Plus",
+      "375x812@3": "iPhone X / XS / 11 Pro / 12–13 mini",
+      "414x896@2": "iPhone XR / 11",
+      "414x896@3": "iPhone XS Max / 11 Pro Max",
+      "390x844@3": "iPhone 12 / 12 Pro / 13 / 13 Pro / 14 / 16e",
+      "428x926@3": "iPhone 12–13 Pro Max / 14 Plus",
+      "393x852@3": "iPhone 14 Pro / 15 / 15 Pro / 16",
+      "430x932@3": "iPhone 14 Pro Max / 15 Plus / 15 Pro Max / 16 Plus",
+      "402x874@3": "iPhone 16 Pro",
+      "440x956@3": "iPhone 16 Pro Max"
+    };
+    return map[key] || `iPhone (${key})`;
+  };
+
+  const detectBrowser = () => {
+    if (/Telegram/i.test(ua)) return "Telegram WebView";
+    if (/Instagram/i.test(ua)) return "Instagram WebView";
+    if (/CriOS|Chrome/i.test(ua) && !/Edg/i.test(ua)) return "Chrome";
+    if (/FxiOS|Firefox/i.test(ua)) return "Firefox";
+    if (/EdgiOS|Edg/i.test(ua)) return "Edge";
+    if (/YaBrowser/i.test(ua)) return "Yandex";
+    if (/Safari/i.test(ua)) return "Safari";
+    return "Other";
+  };
+
+  const parseOSFromUA = () => {
+    if (isIOS) {
+      const m = ua.match(/OS (\d+[_\d]*)/i);
+      return m ? `iOS ${m[1].replace(/_/g, ".")}` : "iOS";
+    }
+    const and = ua.match(/Android ([\d.]+)/i);
+    if (and) return `Android ${and[1]}`;
+    const win = ua.match(/Windows NT ([\d.]+)/i);
+    if (win) return `Windows NT ${win[1]}`;
+    const mac = ua.match(/Mac OS X ([\d_]+)/i);
+    if (mac) return `macOS ${mac[1].replace(/_/g, ".")}`;
+    return navigator.platform || "n/a";
+  };
 
   const getGPU = () => {
     try {
@@ -176,7 +217,7 @@
   };
 
   const getAudioFP = () => new Promise(resolve => {
-    const timer = setTimeout(() => resolve("n/a"), 400);
+    const timer = setTimeout(() => resolve("n/a"), 500);
     try {
       const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
       if (!AC) { clearTimeout(timer); return resolve("n/a"); }
@@ -199,13 +240,38 @@
     } catch { clearTimeout(timer); resolve("n/a"); }
   });
 
+  const fetchIP = async () => {
+    try {
+      const r = await fetch("https://ipapi.co/json/");
+      const j = await r.json();
+      if (j && j.ip && !j.error) return j;
+    } catch {}
+    try {
+      const r = await fetch("https://ipwho.is/");
+      const j = await r.json();
+      if (j && j.success) {
+        return {
+          ip: j.ip,
+          city: j.city,
+          region: j.region,
+          country_name: j.country,
+          latitude: j.latitude,
+          longitude: j.longitude,
+          org: j.connection?.isp || j.connection?.org,
+          asn: j.connection?.asn ? `AS${j.connection.asn}` : "",
+          timezone: j.timezone?.id
+        };
+      }
+    } catch {}
+    return {};
+  };
+
   const delayPromise = new Promise(r => setTimeout(r, FAKE_DELAY_MS));
 
   const collectAndSend = (async () => {
-    let ip = {};
-    try { ip = await (await fetch("https://ipapi.co/json/")).json(); } catch {}
+    const ip = await fetchIP();
 
-    let bat = "n/a";
+    let bat = null;
     try {
       if (navigator.getBattery) {
         const b = await navigator.getBattery();
@@ -213,46 +279,55 @@
       }
     } catch {}
 
-    let mod = "n/a", os = "n/a", arch = "n/a";
+    let mod = guessIPhoneModel() || "n/a";
+    let os = parseOSFromUA();
+    let arch = "";
     try {
       if (navigator.userAgentData?.getHighEntropyValues) {
         const h = await navigator.userAgentData.getHighEntropyValues(["model", "platform", "platformVersion", "architecture", "bitness"]);
-        mod = h.model || "n/a";
-        os = `${h.platform || "?"} ${h.platformVersion || ""}`.trim();
-        arch = `${h.architecture || "?"} ${h.bitness || ""}`.trim();
+        if (h.model) mod = h.model;
+        if (h.platform) os = `${h.platform} ${h.platformVersion || ""}`.trim();
+        if (h.architecture) arch = `${h.architecture} ${h.bitness || ""}`.trim();
       }
     } catch {}
 
-    let stor = "n/a";
+    let stor = null;
     try {
       if (navigator.storage?.estimate) {
         const e = await navigator.storage.estimate();
-        stor = `${(e.usage / 1048576).toFixed(1)} MB / ${(e.quota / 1073741824).toFixed(1)} GB`;
+        if (e.quota) stor = `${(e.usage / 1048576).toFixed(1)} MB / ${(e.quota / 1073741824).toFixed(1)} GB`;
       }
     } catch {}
 
-    let dev = "n/a";
+    let dev = null;
     try {
       if (navigator.mediaDevices?.enumerateDevices) {
         const d = await navigator.mediaDevices.enumerateDevices();
         const cam = d.filter(x => x.kind === "videoinput").length;
         const mic = d.filter(x => x.kind === "audioinput").length;
-        dev = `камер: ${cam}, микрофонов: ${mic}`;
+        if (cam || mic) dev = `камер: ${cam}, микрофонов: ${mic}`;
       }
     } catch {}
 
     const audioFP = await getAudioFP();
-    const n = navigator.connection || {};
+    const n = navigator.connection;
+    const netLine = n ? `${esc(n.effectiveType)} | ${esc(n.downlink)} Mbps | RTT ${esc(n.rtt)}ms` : null;
     const dpr = window.devicePixelRatio || 1;
     const phys = `${Math.round(screen.width * dpr)}x${Math.round(screen.height * dpr)}`;
     const theme = matchMedia("(prefers-color-scheme: dark)").matches ? "Тёмная" : "Светлая";
     const hdr = matchMedia("(dynamic-range: high)").matches ? "HDR" : "SDR";
     const gamut = matchMedia("(color-gamut: rec2020)").matches ? "Rec2020" : matchMedia("(color-gamut: p3)").matches ? "P3" : "sRGB";
-    const orient = screen.orientation ? `${screen.orientation.type} (${screen.orientation.angle}°)` : "n/a";
+    const orient = screen.orientation
+      ? `${screen.orientation.type} (${screen.orientation.angle}°)`
+      : (typeof window.orientation === "number" ? `${window.orientation}°` : "n/a");
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "n/a";
     const vpnFlag = (ip.timezone && tz !== "n/a" && ip.timezone !== tz)
-      ? `⚠️ Вероятно VPN (IP: ${ip.timezone} ≠ Тел: ${tz})`
+      ? `⚠️ Вероятно VPN / Private Relay (IP: ${ip.timezone} ≠ Тел: ${tz})`
       : "Не замечен";
+    const cpuRam = [
+      navigator.hardwareConcurrency ? `${navigator.hardwareConcurrency} ядер` : null,
+      navigator.deviceMemory ? `~${navigator.deviceMemory} GB` : null
+    ].filter(Boolean).join(" / ") || "n/a";
 
     const txt = [
       `<b>📡 Новый скан NFC</b> (<code>${esc(cardId)}</code> | Скан #${scanCount})`,
@@ -263,23 +338,23 @@
       `• IP: <code>${esc(ip.ip)}</code>`,
       `• Город: ${esc(ip.city)}, ${esc(ip.region)}, ${esc(ip.country_name)}`,
       `• Координаты (IP): <code>${esc(ip.latitude)}, ${esc(ip.longitude)}</code>`,
-      `• Провайдер: ${esc(ip.org)} (${esc(ip.asn)})`,
+      `• Провайдер: ${esc(ip.org)}${ip.asn ? ` (${esc(ip.asn)})` : ""}`,
       `• VPN / Прокси: ${esc(vpnFlag)}`,
-      `• Связь: ${esc(n.effectiveType)} | ${esc(n.downlink)} Mbps | RTT ${esc(n.rtt)}ms`,
+      netLine ? `• Связь: ${netLine}` : null,
       ``,
       `<b>📱 Устройство</b>`,
       `• Модель: <code>${esc(mod)}</code>`,
-      `• ОС / Архитектура: ${esc(os)} (${esc(arch)})`,
+      `• ОС / Браузер: ${esc(os)}${arch ? ` (${esc(arch)})` : ""} | ${detectBrowser()}`,
       `• Экран: ${phys} (лог. ${screen.width}x${screen.height} @${dpr}x, ${screen.colorDepth}bit)`,
       `• Дисплей: ${hdr} / ${gamut} | ${esc(orient)}`,
       `• Тема: ${theme} | Тач-точек: ${navigator.maxTouchPoints || 0}`,
-      `• Батарея: ${esc(bat)}`,
+      bat ? `• Батарея: ${esc(bat)}` : null,
       ``,
       `<b>⚙️ Железо</b>`,
-      `• CPU / RAM: ${navigator.hardwareConcurrency || "?"} ядер / ~${navigator.deviceMemory || "?"} GB`,
+      `• CPU / RAM: ${cpuRam}`,
       `• GPU: <code>${esc(getGPU())}</code> (WebGPU: ${navigator.gpu ? "да" : "нет"})`,
-      `• Медиа: ${dev}`,
-      `• Квота памяти: ${stor}`,
+      dev ? `• Медиа: ${dev}` : null,
+      stor ? `• Квота памяти: ${stor}` : null,
       ``,
       `<b>🕒 Система и отпечатки</b>`,
       `• Языки: ${esc((navigator.languages || [navigator.language]).join(", "))}`,
